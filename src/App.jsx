@@ -8,17 +8,27 @@ const KEY = "arbee-quote-desk";
 function Picker({ id, label, value, onPick }) {
   const [text, setText] = useState("");
   const [res, setRes] = useState([]);
+  const [hi, setHi] = useState(0);
   useEffect(() => { if (value) { setText(lab(value)); setRes([]); } }, [value]);
+  const choose = (a) => { onPick(a); setRes([]); };
+  const onKey = (e) => {
+    if (!res.length) return;
+    if (e.key === "ArrowDown") { e.preventDefault(); setHi((hi + 1) % res.length); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setHi((hi - 1 + res.length) % res.length); }
+    else if (e.key === "Enter") { e.preventDefault(); choose(res[hi] || res[0]); }
+    else if (e.key === "Escape") setRes([]);
+  };
   return (
-    <div className="pick">
+    <div className="fld pick">
       <label htmlFor={id}>{label}</label>
       <input id={id} autoComplete="off" placeholder="City, airport or code" value={text}
-        onChange={(e) => { setText(e.target.value); setRes(search(AP, e.target.value)); onPick(null); }}
-        onBlur={() => setTimeout(() => setRes([]), 120)} />
+        onChange={(e) => { setText(e.target.value); setRes(search(AP, e.target.value)); setHi(0); onPick(null); }}
+        onKeyDown={onKey} onBlur={() => setTimeout(() => setRes([]), 120)} />
       {res.length > 0 && (
-        <ul>
-          {res.map((a) => (
-            <li key={a.o + a.i} onMouseDown={(e) => { e.preventDefault(); onPick(a); setRes([]); }}>
+        <ul role="listbox">
+          {res.map((a, i) => (
+            <li key={a.o + a.i} role="option" aria-selected={i === hi} className={i === hi ? "on" : ""}
+              onMouseDown={(e) => { e.preventDefault(); choose(a); }} onMouseEnter={() => setHi(i)}>
               <b>{a.n}</b><i>{a.i || a.o}</i>
               <small>{[a.c, a.cn].filter(Boolean).join(", ")}</small>
             </li>
@@ -29,7 +39,13 @@ function Picker({ id, label, value, onPick }) {
   );
 }
 
-const NUM = [["seats", "Seats"], ["range", "Range nm"], ["speed", "Speed kts"], ["low", "Low $/h"], ["high", "High $/h"], ["fee", "Fee/landing"]];
+const Seg = ({ value, onChange, items, label }) => (
+  <div className="seg" role="group" aria-label={label}>
+    {items.map(([v, l]) => <button key={v} type="button" className={value === v ? "on" : ""} onClick={() => onChange(v)}>{l}</button>)}
+  </div>
+);
+
+const NUM = [["seats", "Seats"], ["range", "Range nm"], ["speed", "Speed kts"], ["low", "Low $/h"], ["high", "High $/h"], ["fee", "Fee per landing"]];
 const GLOB = [["margin", "Your margin (%)", 0.5], ["zar", "ZAR per USD", 0.01], ["minH", "Min billable hours per leg", 0.25], ["crew", "Crew per night (USD)", 1], ["permit", "International permits (USD)", 1]];
 
 export default function App() {
@@ -53,7 +69,16 @@ export default function App() {
   const [extras, setExtras] = useState(0);
   const [cur, setCur] = useState("USD");
   const [cm, setCm] = useState("");
+  const [drawer, setDrawer] = useState(false);
+  const [rates, setRates] = useState(false);
   const [copied, setCopied] = useState("");
+  const [logoOk, setLogoOk] = useState(true);
+
+  useEffect(() => {
+    const esc = (e) => { if (e.key === "Escape") { setDrawer(false); setRates(false); } };
+    document.addEventListener("keydown", esc);
+    return () => document.removeEventListener("keydown", esc);
+  }, []);
 
   const onMsg = (t) => {
     setMsg(t);
@@ -64,7 +89,6 @@ export default function App() {
     if (L.pax) setPax(L.pax);
     if (L.round !== undefined) setRound(L.round);
     if (L.nights !== undefined) setNights(L.nights);
-    setCm("");
   };
 
   const g = ST.g;
@@ -76,6 +100,9 @@ export default function App() {
     () => (ready ? quote(ST.cats, g, { a: from, b: to, pax, round, nights, pos, extras }) : null),
     [ST, from, to, pax, round, nights, pos, extras, ready]
   );
+  const opts = res?.opts || [];
+  const fast = opts.reduce((x, y) => (y.hrs < x.hrs ? y : x), opts[0]);
+  const big = opts.reduce((x, y) => (y.c.seats > x.c.seats ? y : x), opts[0]);
 
   const setG = (k, v) => setST({ ...ST, g: { ...g, [k]: +v || 0 } });
   const setCat = (i, k, v) => setST({ ...ST, cats: ST.cats.map((c, j) => (j === i ? { ...c, [k]: typeof c[k] === "number" ? +v || 0 : v } : c)) });
@@ -91,113 +118,99 @@ export default function App() {
       `This is an estimate only and is subject to aircraft availability and final confirmation by the operator. Taxes are not included.\n\n` +
       `Would you like me to check availability for your dates?`
     );
-    setCopied("");
+    setCopied(""); setDrawer(true);
   };
   const copy = async () => {
     try { await navigator.clipboard.writeText(cm); setCopied("Copied."); }
     catch { setCopied("Select the text and press Ctrl+C (or Cmd+C)."); }
   };
-
   const digits = (lead.phone || "").replace(/\D/g, "");
-  const opts = res?.opts || [];
-  const fast = opts.reduce((x, y) => (y.hrs < x.hrs ? y : x), opts[0]);
-  const big = opts.reduce((x, y) => (y.c.seats > x.c.seats ? y : x), opts[0]);
+  const hasLead = lead.name || lead.phone || lead.email;
 
   return (
-    <>
-      <header>
-        <h1>Charter quote desk</h1>
-        <p>Private tool for Arbee Jets. Paste a client’s enquiry, get options and a cost breakdown while the lead is hot.</p>
+    <div className="app">
+      <header className="top">
+        {logoOk
+          ? <img src={`${import.meta.env.BASE_URL}images/logo.png`} alt="Arbee Jets" onError={() => setLogoOk(false)} />
+          : <span className="wm">Arbee Jets</span>}
+        <span className="brand">Charter quote desk</span>
+        <button className="btn light" onClick={() => setRates(true)}>Rates and assumptions</button>
       </header>
-      <div className="wrap">
-        <aside>
-          <div className="card">
-            <h2>Client enquiry</h2>
-            <label htmlFor="msg">Paste the WhatsApp message</label>
-            <textarea id="msg" value={msg} onChange={(e) => onMsg(e.target.value)} placeholder="Paste the message from the website here…" />
-            <p className="note">Works with both the booking bar message and the three-question charter message. You can correct anything below.</p>
-          </div>
 
+      <main className="desk">
+        <section className="intake">
           <div className="card">
-            <h2>Trip details</h2>
-            <Picker id="from" label="From" value={from} onPick={setFrom} />
-            <Picker id="to" label="To" value={to} onPick={setTo} />
-            <div className="row">
-              <div><label htmlFor="type">Trip</label>
-                <select id="type" value={round ? "round" : "one"} onChange={(e) => setRound(e.target.value === "round")}>
-                  <option value="round">Round trip</option><option value="one">One way</option>
-                </select></div>
-              <div><label htmlFor="pax">Passengers</label>
-                <input id="pax" type="number" min="1" max="19" value={pax} onChange={(e) => setPax(Math.max(1, Math.min(19, +e.target.value || 1)))} /></div>
-              <div><label htmlFor="nights">Nights away</label>
-                <input id="nights" type="number" min="0" value={nights} onChange={(e) => setNights(+e.target.value || 0)} /></div>
-              <div><label htmlFor="pos">Positioning hours</label>
-                <input id="pos" type="number" min="0" step="0.5" value={pos} onChange={(e) => setPos(+e.target.value || 0)} /></div>
-              <div><label htmlFor="extras">Extras (USD)</label>
-                <input id="extras" type="number" min="0" value={extras} onChange={(e) => setExtras(+e.target.value || 0)} /></div>
-              <div><label htmlFor="cur">Show prices in</label>
-                <select id="cur" value={cur} onChange={(e) => setCur(e.target.value)}><option>USD</option><option>ZAR</option></select></div>
+            <label htmlFor="msg">Paste the client’s WhatsApp message</label>
+            <textarea id="msg" rows={4} value={msg} onChange={(e) => onMsg(e.target.value)}
+              placeholder="Paste the enquiry from the website here and the trip details fill in automatically…" />
+          </div>
+          <div className="card lead">
+            <label>Client</label>
+            {hasLead ? (
+              <>
+                <strong>{lead.name || "New lead"}</strong>
+                <span>{[lead.phone, lead.email].filter(Boolean).join(" · ")}</span>
+                {digits && <div className="acts"><a className="btn gold" href={`tel:+${digits}`}>Call</a><a className="btn" href={`https://wa.me/${digits}`} target="_blank" rel="noopener noreferrer">WhatsApp</a></div>}
+              </>
+            ) : <span className="mute">Name, phone and email show here after you paste a message.</span>}
+          </div>
+        </section>
+
+        <section className="trip" aria-label="Trip details">
+          <Picker id="from" label="From" value={from} onPick={setFrom} />
+          <button type="button" className="swap" aria-label="Swap origin and destination" disabled={!from || !to} onClick={() => { setFrom(to); setTo(from); }}>⇄</button>
+          <Picker id="to" label="To" value={to} onPick={setTo} />
+          <div className="fld"><label>Trip</label><Seg label="Trip type" value={round ? "r" : "o"} onChange={(v) => setRound(v === "r")} items={[["r", "Round trip"], ["o", "One way"]]} /></div>
+          <div className="fld"><label>Passengers</label>
+            <div className="step">
+              <button type="button" aria-label="Fewer passengers" disabled={pax <= 1} onClick={() => setPax(pax - 1)}>−</button>
+              <span>{pax}</span>
+              <button type="button" aria-label="More passengers" disabled={pax >= 19} onClick={() => setPax(pax + 1)}>+</button>
+            </div></div>
+          <div className="fld sm"><label htmlFor="nights">Nights away</label><input id="nights" type="number" min="0" value={nights} onChange={(e) => setNights(+e.target.value || 0)} /></div>
+          <div className="fld sm"><label htmlFor="pos">Positioning (h)</label><input id="pos" type="number" min="0" step="0.5" value={pos} onChange={(e) => setPos(+e.target.value || 0)} /></div>
+          <div className="fld sm"><label htmlFor="ex">Extras (USD)</label><input id="ex" type="number" min="0" value={extras} onChange={(e) => setExtras(+e.target.value || 0)} /></div>
+          <div className="fld"><label>Show prices in</label><Seg label="Currency" value={cur} onChange={setCur} items={[["USD", "USD"], ["ZAR", "ZAR"]]} /></div>
+        </section>
+
+        {!ready && (
+          <section className="empty">
+            <h2>Ready when you are</h2>
+            <ol>
+              <li><b>1</b>Paste the client’s message, or choose the two airports above.</li>
+              <li><b>2</b>Check the trip details.</li>
+              <li><b>3</b>Pick an option and send the quote while the lead is hot.</li>
+            </ol>
+          </section>
+        )}
+
+        {ready && (
+          <section className="results">
+            <div className="sum">
+              <h2>{lab(from)} <span>→</span> {lab(to)}</h2>
+              <div className="chips">
+                <span>{Math.round(res.d).toLocaleString("en-US")} nm each way</span>
+                <span>{round ? "Round trip" : "One way"}</span>
+                <span>{pax} passenger{pax > 1 ? "s" : ""}</span>
+                {res.intl && <span>International</span>}
+                {round && nights > 0 && <span>{nights} night{nights > 1 ? "s" : ""} away</span>}
+              </div>
             </div>
-          </div>
-
-          <div className="card">
-            <details>
-              <summary>Rates and assumptions</summary>
-              <div className="row">
-                {GLOB.map(([k, l, s]) => (
-                  <div key={k}><label htmlFor={"g-" + k}>{l}</label>
-                    <input id={"g-" + k} type="number" step={s} value={g[k]} onChange={(e) => setG(k, e.target.value)} /></div>
-                ))}
-              </div>
-              <div className="cats">
-                <table>
-                  <thead><tr><td>Aircraft</td><td>Examples</td>{NUM.map(([, l]) => <td key={l}>{l}</td>)}<td /></tr></thead>
-                  <tbody>
-                    {ST.cats.map((c, i) => (
-                      <tr key={i}>
-                        <td><input type="text" aria-label="Aircraft name" value={c.n} onChange={(e) => setCat(i, "n", e.target.value)} /></td>
-                        <td><input type="text" aria-label="Examples" value={c.e} onChange={(e) => setCat(i, "e", e.target.value)} /></td>
-                        {NUM.map(([k, l]) => (
-                          <td key={k}><input type="number" aria-label={`${c.n} ${l}`} value={c[k]} onChange={(e) => setCat(i, k, e.target.value)} /></td>
-                        ))}
-                        <td><button aria-label={`Remove ${c.n}`} onClick={() => setST({ ...ST, cats: ST.cats.filter((_, j) => j !== i) })}>×</button></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <div className="acts">
-                <button className="btn" onClick={() => setST({ ...ST, cats: [...ST.cats, { ...NEW_CAT }] })}>Add aircraft</button>
-                <button className="btn" onClick={() => window.confirm("Reset all rates to the starting estimates?") && setST(structuredClone(DEF))}>Reset to defaults</button>
-              </div>
-              <p className="note">These are starting estimates, not operator quotes. Overwrite them with the real numbers from your operators. Changes are saved automatically in this browser only.</p>
-            </details>
-          </div>
-        </aside>
-
-        <main>
-          {(lead.name || lead.phone) && (
-            <div className="card lead">
-              <div><strong>{lead.name || "New lead"}</strong><br /><span>{lead.phone} {lead.email}</span></div>
-              {digits && <div><a className="btn" href={`tel:+${digits}`}>Call</a> <a className="btn" href={`https://wa.me/${digits}`} target="_blank" rel="noopener noreferrer">WhatsApp</a></div>}
-            </div>
-          )}
-
-          {!ready && <p className="hint">Paste a message or choose two different airports to see aircraft options.</p>}
-
-          {ready && (
-            <>
-              <p className="sum">
-                <b>{lab(from)}</b> to <b>{lab(to)}</b> · {Math.round(res.d)} nm each way · {round ? "round trip" : "one way"} · {pax} passenger{pax > 1 ? "s" : ""}{res.intl ? " · international" : ""}
-              </p>
-              {!opts.length && <div className="warn">No aircraft in the rate table can fly this trip with that many passengers and no more than one fuel stop. Check the airports, or add a larger aircraft under “Rates and assumptions”.</div>}
+            {!opts.length && <div className="warn">No aircraft in the rate table can fly this trip with that many passengers and no more than one fuel stop. Check the airports, or add a larger aircraft under Rates and assumptions.</div>}
+            <div className="opts">
               {opts.map((o, i) => {
                 const tags = [i === 0 && "Lowest cost", o === fast && "Fastest", o === big && opts.length > 1 && "Largest cabin"].filter(Boolean);
                 return (
-                  <div className="card opt" key={o.c.n + i}>
-                    <h3>{o.c.n}</h3>
-                    {o.c.e && <div className="eg">{o.c.e}</div>}
-                    <div className="tags">{tags.map((t) => <span className="tag" key={t}>{t}</span>)}</div>
+                  <article className="opt" key={o.c.n + i}>
+                    <div className="o-top">
+                      <div><h3>{o.c.n}</h3>{o.c.e && <p className="eg">{o.c.e}</p>}</div>
+                      <div className="tags">{tags.map((t) => <span key={t}>{t}</span>)}</div>
+                    </div>
+                    <div className="price">
+                      <small>Total to client</small>
+                      <strong>{M(o.mid.cl)}</strong>
+                      <em>Range {M(o.lo.cl)} to {M(o.hi.cl)}</em>
+                    </div>
                     <div className="facts"><span>{o.c.seats} seats</span><span>{o.per.toFixed(1)} h per leg</span><span>{o.stops ? o.stops + " fuel stop" : "Non-stop"}</span><span>{o.c.speed} kts</span></div>
                     <table><tbody>
                       <tr><td>Flight time: {o.fly.toFixed(1)} h × {M(o.rate)}/h</td><td>{M(o.fly * o.rate)}</td></tr>
@@ -207,27 +220,64 @@ export default function App() {
                       {o.crew > 0 && <tr><td>Crew overnight: {nights} × {M(g.crew)}</td><td>{M(o.crew)}</td></tr>}
                       {extras > 0 && <tr><td>Extras</td><td>{M(extras)}</td></tr>}
                       <tr className="b"><td>Operator cost</td><td>{M(o.mid.op)}</td></tr>
-                      <tr><td>Your margin ({g.margin}%)</td><td>{M(o.mid.cl - o.mid.op)}</td></tr>
-                      <tr className="t"><td>Total to client</td><td>{M(o.mid.cl)}</td></tr>
+                      <tr className="keep"><td>Your margin ({g.margin}%)</td><td>{M(o.mid.cl - o.mid.op)}</td></tr>
                     </tbody></table>
-                    <div className="rng">Range {M(o.lo.cl)} to {M(o.hi.cl)}</div>
-                    <p style={{ marginTop: 12 }}><button className="btn" onClick={() => write(o)}>Write client message</button></p>
-                  </div>
+                    <button className="btn gold" onClick={() => write(o)}>Write client message</button>
+                  </article>
                 );
               })}
-              {opts.length > 0 && <p className="note">Estimates only. Fuel is assumed to be included in the hourly rate. Taxes, catering and ground transport are not included unless added under extras. Final pricing depends on operator availability.</p>}
-            </>
-          )}
-
-          {cm && (
-            <div className="card">
-              <h2>Message to the client</h2>
-              <textarea style={{ minHeight: 170 }} value={cm} onChange={(e) => setCm(e.target.value)} />
-              <p style={{ marginTop: 10 }}><button className="btn" onClick={copy}>Copy message</button> <span className="note">{copied}</span></p>
             </div>
-          )}
-        </main>
-      </div>
-    </>
+            {opts.length > 0 && <p className="mute">Estimates only. Fuel is assumed to be included in the hourly rate. Taxes, catering and ground transport are not included unless added under extras. Final pricing depends on operator availability.</p>}
+          </section>
+        )}
+      </main>
+
+      {drawer && (
+        <aside className="drawer" aria-label="Message to the client">
+          <button className="x" aria-label="Close" onClick={() => setDrawer(false)}>×</button>
+          <h2>Message to the client</h2>
+          <textarea value={cm} onChange={(e) => setCm(e.target.value)} />
+          <div className="acts"><button className="btn gold" onClick={copy}>Copy message</button>
+            {digits && <a className="btn" href={`https://wa.me/${digits}?text=${encodeURIComponent(cm)}`} target="_blank" rel="noopener noreferrer">Send on WhatsApp</a>}</div>
+          <p className="mute">{copied}</p>
+        </aside>
+      )}
+
+      {rates && (
+        <div className="bg" onMouseDown={(e) => e.target === e.currentTarget && setRates(false)}>
+          <div className="rates" role="dialog" aria-modal="true" aria-label="Rates and assumptions">
+            <button className="x" aria-label="Close" onClick={() => setRates(false)}>×</button>
+            <h2>Rates and assumptions</h2>
+            <p className="mute">Starting estimates, not operator quotes. Replace them with your operators’ real numbers. Changes save automatically in this browser only.</p>
+            <div className="glob">
+              {GLOB.map(([k, l, s]) => (
+                <div key={k}><label htmlFor={"g-" + k}>{l}</label>
+                  <input id={"g-" + k} type="number" step={s} value={g[k]} onChange={(e) => setG(k, e.target.value)} /></div>
+              ))}
+            </div>
+            <div className="scroll">
+              <table className="cats">
+                <thead><tr><th>Aircraft</th><th>Examples</th>{NUM.map(([, l]) => <th key={l}>{l}</th>)}<th /></tr></thead>
+                <tbody>
+                  {ST.cats.map((c, i) => (
+                    <tr key={i}>
+                      <td><input type="text" aria-label="Aircraft name" value={c.n} onChange={(e) => setCat(i, "n", e.target.value)} /></td>
+                      <td><input type="text" aria-label="Examples" value={c.e} onChange={(e) => setCat(i, "e", e.target.value)} /></td>
+                      {NUM.map(([k, l]) => <td key={k}><input type="number" aria-label={`${c.n} ${l}`} value={c[k]} onChange={(e) => setCat(i, k, e.target.value)} /></td>)}
+                      <td><button aria-label={`Remove ${c.n}`} onClick={() => setST({ ...ST, cats: ST.cats.filter((_, j) => j !== i) })}>×</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="acts">
+              <button className="btn gold" onClick={() => setST({ ...ST, cats: [...ST.cats, { ...NEW_CAT }] })}>Add aircraft</button>
+              <button className="btn" onClick={() => window.confirm("Reset all rates to the starting estimates?") && setST(structuredClone(DEF))}>Reset to defaults</button>
+              <button className="btn dark" onClick={() => setRates(false)}>Done</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
