@@ -1,0 +1,12 @@
+.gate{min-height:100vh;display:grid;place-items:center;padding:20px;background:#0a1726;font-family:"Manrope",system-ui,sans-serif}
+.gm{color:#9db0c2}
+.gbox{background:#fff;max-width:420px;width:100%;padding:44px 40px;text-align:center;border-top:4px solid #c9a35b}
+.gbox img{height:70px;background:#0a1726;padding:8px 16px;margin-bottom:18px}
+.gbox h1{font-family:"Cormorant Garamond",Georgia,serif;font-size:2.4rem;line-height:1.1;font-weight:600;color:#0a1726}
+.gbox p{color:#5d7186;margin:8px 0 22px}
+.gbtn{background:#c9a35b;border:1.5px solid #c9a35b;color:#0a1726;font:600 .95rem "Manrope",system-ui,sans-serif;padding:11px 26px;cursor:pointer;transition:.2s}
+.gbtn:hover{background:#0a1726;border-color:#0a1726;color:#fff}
+.gbox .gerr{color:#b3261e;font-size:.9rem;margin:16px 0 0}
+.gbar{position:fixed;left:14px;bottom:12px;z-index:70;background:rgba(10,23,38,.9);color:#cfd8e0;font:500 .78rem "Manrope",system-ui,sans-serif;padding:6px 8px 6px 14px;border-radius:99px;display:flex;gap:10px;align-items:center}
+.gbar button{border:1px solid #4a6279;color:#fff;background:none;border-radius:99px;padding:3px 12px;font:inherit;cursor:pointer}
+.gbar button:hover{background:#fff;color:#0a1726}
