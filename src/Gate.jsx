@@ -1,13 +1,10 @@
 import { useEffect, useState } from "react";
-import {
-  GoogleAuthProvider,
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut
-} from "firebase/auth";
-import { USERS } from "./config.js";
-import { auth } from "./firebase.js";
+import { initializeApp } from "firebase/app";
+import { GoogleAuthProvider, getAuth, onAuthStateChanged, signInWithPopup, signOut } from "firebase/auth";
+import { FIREBASE, USERS } from "./config.js";
 import "./gate.css";
+
+const auth = getAuth(initializeApp(FIREBASE));
 const logo = `${import.meta.env.BASE_URL}images/logo.png`;
 
 export default function Gate({ children }) {
