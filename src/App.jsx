@@ -1,6 +1,22 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  doc,
+  onSnapshot,
+  runTransaction,
+  serverTimestamp
+} from "firebase/firestore";
+
 import raw from "./airports.json";
-import { buildIndex, search, lab, quote, parseMessage, DEF, NEW_CAT } from "./data.js";
+import { db, auth } from "./firebase.js";
+import {
+  buildIndex,
+  search,
+  lab,
+  quote,
+  parseMessage,
+  DEF,
+  NEW_CAT
+} from "./data.js";
 
 const AP = buildIndex(raw);
 const KEY = "arbee-quote-desk";
@@ -49,14 +65,92 @@ const NUM = [["seats", "Seats"], ["range", "Range nm"], ["speed", "Speed kts"], 
 const GLOB = [["margin", "Your margin (%)", 0.5], ["zar", "ZAR per USD", 0.01], ["minH", "Min billable hours per leg", 0.25], ["crew", "Crew per night (USD)", 1], ["permit", "International permits (USD)", 1]];
 
 export default function App() {
-  const [ST, setST] = useState(() => {
-    try {
-      const s = JSON.parse(localStorage.getItem(KEY) || "null");
-      if (s && Array.isArray(s.cats) && s.g) return s;
-    } catch { /* ignore */ }
-    return structuredClone(DEF);
-  });
-  useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(ST)); } catch { /* ignore */ } }, [ST]);
+  const [ST, setST] = useState(() => structuredClone(DEF));
+
+  const [syncStatus, setSyncStatus] = useState("loading");
+  const [lastUpdated, setLastUpdated] = useState(null);
+  const [updatedBy, setUpdatedBy] = useState("");
+
+  const pendingChanges = useRef([]);
+  const saveTimer = useRef(null);
+  const saving = useRef(false);
+
+  const ratesRef = doc(db, "settings", "charterRates");
+
+  useEffect(() => {
+    let active = true;
+
+    const unsubscribe = onSnapshot(
+      ratesRef,
+      async (snapshot) => {
+        if (!active) return;
+
+        // Create the shared document if it does not exist yet.
+        if (!snapshot.exists()) {
+          try {
+            await runTransaction(db, async (transaction) => {
+              const current = await transaction.get(ratesRef);
+
+              if (!current.exists()) {
+                transaction.set(ratesRef, {
+                  ...structuredClone(DEF),
+                  updatedAt: serverTimestamp(),
+                  updatedBy: auth.currentUser?.email || "system"
+                });
+              }
+            });
+          } catch (error) {
+            console.error("Could not initialise shared rates:", error);
+            setSyncStatus("error");
+          }
+
+          return;
+        }
+
+        const data = snapshot.data();
+
+        if (
+          data &&
+          data.g &&
+          Array.isArray(data.cats)
+        ) {
+          // Don't overwrite changes currently being saved.
+          if (
+            pendingChanges.current.length === 0 &&
+            !saving.current
+          ) {
+            setST({
+              g: data.g,
+              cats: data.cats
+            });
+          }
+
+          setUpdatedBy(data.updatedBy || "");
+          setLastUpdated(data.updatedAt?.toDate?.() || null);
+
+          if (
+            pendingChanges.current.length === 0 &&
+            !saving.current
+          ) {
+            setSyncStatus("synced");
+          }
+        } else {
+          console.error("Shared rates document has an invalid structure.");
+          setSyncStatus("error");
+        }
+      },
+      (error) => {
+        console.error("Firestore synchronisation error:", error);
+        setSyncStatus("error");
+      }
+    );
+
+    return () => {
+      active = false;
+      unsubscribe();
+      clearTimeout(saveTimer.current);
+    };
+  }, []);
 
   const [msg, setMsg] = useState("");
   const [lead, setLead] = useState({});
@@ -104,8 +198,49 @@ export default function App() {
   const fast = opts.reduce((x, y) => (y.hrs < x.hrs ? y : x), opts[0]);
   const big = opts.reduce((x, y) => (y.c.seats > x.c.seats ? y : x), opts[0]);
 
-  const setG = (k, v) => setST({ ...ST, g: { ...g, [k]: +v || 0 } });
-  const setCat = (i, k, v) => setST({ ...ST, cats: ST.cats.map((c, j) => (j === i ? { ...c, [k]: typeof c[k] === "number" ? +v || 0 : v } : c)) });
+  const setG = (k, v) => {
+  saveChanges((state) => ({
+    ...state,
+    g: {
+      ...state.g,
+      [k]: +v || 0
+    }
+  }));
+};
+
+const setCat = (i, k, v) => {
+  saveChanges((state) => ({
+    ...state,
+    cats: state.cats.map((c, j) =>
+      j === i
+        ? {
+            ...c,
+            [k]: typeof c[k] === "number" ? +v || 0 : v
+          }
+        : c
+    )
+  }));
+};
+  
+  const moveCat = (index, direction) => {
+  saveChanges((state) => {
+    const cats = [...state.cats];
+    const target = index + direction;
+
+    // Prevent moving beyond the first or last position
+    if (target < 0 || target >= cats.length) {
+      return state;
+    }
+
+    // Swap the two aircraft categories
+    [cats[index], cats[target]] = [cats[target], cats[index]];
+
+    return {
+      ...state,
+      cats
+    };
+  });
+};
 
   const write = (o) => {
     const first = (lead.name || "").split(" ")[0];
@@ -257,11 +392,38 @@ export default function App() {
             </div>
             <div className="scroll">
               <table className="cats">
-                <thead><tr><th>Aircraft</th><th>Examples</th>{NUM.map(([, l]) => <th key={l}>{l}</th>)}<th /></tr></thead>
+                <thead><tr><th>Order</th><th>Aircraft</th><th>Examples</th>{NUM.map(([, l]) => <th key={l}>{l}</th>)}<th /></tr></thead>
                 <tbody>
                   {ST.cats.map((c, i) => (
-                    <tr key={i}>
-                      <td><input type="text" aria-label="Aircraft name" value={c.n} onChange={(e) => setCat(i, "n", e.target.value)} /></td>
+  <tr key={i}>
+    <td className="order-controls">
+      <button
+        type="button"
+        aria-label={`Move ${c.n} up`}
+        disabled={i === 0}
+        onClick={() => moveCat(i, -1)}
+      >
+        ↑
+      </button>
+
+      <button
+        type="button"
+        aria-label={`Move ${c.n} down`}
+        disabled={i === ST.cats.length - 1}
+        onClick={() => moveCat(i, 1)}
+      >
+        ↓
+      </button>
+    </td>
+
+    <td>
+      <input
+        type="text"
+        aria-label="Aircraft name"
+        value={c.n}
+        onChange={(e) => setCat(i, "n", e.target.value)}
+      />
+    </td>
                       <td><input type="text" aria-label="Examples" value={c.e} onChange={(e) => setCat(i, "e", e.target.value)} /></td>
                       {NUM.map(([k, l]) => <td key={k}><input type="number" aria-label={`${c.n} ${l}`} value={c[k]} onChange={(e) => setCat(i, k, e.target.value)} /></td>)}
                       <td><button aria-label={`Remove ${c.n}`} onClick={() => setST({ ...ST, cats: ST.cats.filter((_, j) => j !== i) })}>×</button></td>
